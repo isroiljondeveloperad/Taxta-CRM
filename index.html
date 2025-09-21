@@ -10,7 +10,6 @@
 </head>
 
 <body>
-
     <h1>Yog'och boshqaruvi</h1>
 
     <!-- Dollar kursini kiritish -->
@@ -99,6 +98,7 @@
     <button id="save-pdf">Sotilganlarni PDF saqlash</button>
 
     <script>
+
         let products = JSON.parse(localStorage.getItem('products')) || [];
         let sales = JSON.parse(localStorage.getItem('sales')) || [];
         let editingIndex = -1;
@@ -127,9 +127,21 @@
             let parts = dimStr.split('x').map(x => parseFloat(x.trim()));
             if (parts.length !== 3 || parts.some(isNaN)) return null;
             const [l, w, h] = parts;
-            const pieceVolume = (l * w * h) / 1000000; // sm³ dan m³ ga
+            const pieceVolume = (l * w * h) / 10000; // dm³ → m³
             return pieceVolume;
         }
+
+        function adjustedQuantity(quantity, pieceVolume) {
+            if (!quantity || !pieceVolume) return 0;
+
+            const approxVolume = quantity * pieceVolume;
+            const adjustedQty = approxVolume / pieceVolume;
+
+            const fraction = adjustedQty % 1;
+
+            return fraction >= 0.5 ? Math.ceil(adjustedQty) : Math.floor(adjustedQty);
+        }
+
 
         function renderProducts() {
             const tbodyDona = document.getElementById('table-dona');
@@ -146,7 +158,7 @@
                     <td>${p.name}</td>
                     <td>${p.dimensions}</td>
                     <td>${(p.volume ?? 0).toFixed(3)}</td>
-                    <td>${p.quantity}</td>
+                    <td>${adjustedQuantity(p.quantity, p.pieceVolume)}</td>
                     <td>${(((p.costPriceDollar ?? 0) * usdRate)).toLocaleString()}</td>
                     <td>${(p.costPriceDollar ?? 0).toFixed(2)}</td>
                     <td>${(((p.salePriceDollar ?? 0) * usdRate)).toLocaleString()}</td>
@@ -164,16 +176,21 @@
             renderRemain();
         }
 
+
         function renderRemain() {
             let totalQty = 0;
             let totalVolume = 0;
+
             products.forEach(p => {
                 totalQty += p.quantity ?? 0;
                 totalVolume += p.volume ?? 0;
             });
+
+            // Miqdorni yaxlitlash (to‘g‘ri chiqarish uchun)
             document.getElementById('remain-summary').textContent =
-                `Omborda jami: ${totalQty} birlik, jami hajmi: ${totalVolume.toFixed(3)} m³`;
+                `Omborda jami: ${Math.round(totalQty)} birlik, jami hajmi: ${totalVolume.toFixed(3)} m³`;
         }
+
 
         function resetForm() {
             editingIndex = -1;
@@ -335,27 +352,30 @@
             let totalSoM = 0;
             let totalUSD = 0;
             let totalVolume = 0;
+            let totalQty = 0;
 
             sales.forEach(s => {
-                totalSoM += s.price;
-                totalUSD += s.price / usdRate;
+                const roundedQty = Math.round(s.qty);
+                totalQty += roundedQty;
+                totalSoM += s.price ?? 0;
+                totalUSD += (s.price ?? 0) / usdRate;
                 totalVolume += s.volume ?? 0;
 
                 const tr = document.createElement('tr');
                 tr.innerHTML = `
-                    <td>${s.time}</td>
-                    <td>${s.code}</td>
-                    <td>${s.name}</td>
-                    <td>${s.qty}</td>
-                    <td>${(s.volume ?? 0).toFixed(3)}</td>
-                    <td>${(s.price ?? 0).toLocaleString()}</td>
-                    <td>${((s.price ?? 0) / usdRate).toFixed(2)}</td>
-                `;
+            <td>${s.time}</td>
+            <td>${s.code}</td>
+            <td>${s.name}</td>
+            <td>${roundedQty}</td>
+            <td>${(s.volume ?? 0).toFixed(3)}</td>
+            <td>${(s.price ?? 0).toLocaleString()}</td>
+            <td>${((s.price ?? 0) / usdRate).toFixed(2)}</td>
+        `;
                 tbody.appendChild(tr);
             });
 
             document.getElementById('sales-summary').textContent =
-                `Jami sotuv: ${(totalSoM).toLocaleString()} so‘m (${totalUSD.toFixed(2)} $), Hajm: ${totalVolume.toFixed(3)} m³`;
+                `Jami sotuv: ${totalSoM.toLocaleString()} so‘m (${totalUSD.toFixed(2)} $), Miqdor: ${totalQty} dona, Hajm: ${totalVolume.toFixed(3)} m³`;
         }
 
         document.getElementById('save-pdf').addEventListener('click', () => {
@@ -364,24 +384,42 @@
 
             doc.text("Sotilgan mahsulotlar ro'yxati", 14, 15);
 
-            const rows = sales.map(s => [
-                s.time,
-                s.code,
-                s.name,
-                s.qty,
-                (s.volume ?? 0).toFixed(3),
-                (s.price ?? 0).toLocaleString(),
-                ((s.price ?? 0) / usdRate).toFixed(2)
-            ]);
+            let totalQty = 0;
+            let totalVolume = 0;
+            let totalSoM = 0;
+
+            const rows = sales.map(s => {
+                const roundedQty = Math.round(s.qty);
+                totalQty += roundedQty;
+                totalVolume += s.volume ?? 0;
+                totalSoM += s.price ?? 0;
+
+                return [
+                    s.time,
+                    s.code,
+                    s.name,
+                    roundedQty,
+                    (s.volume ?? 0).toFixed(3),
+                    (s.price ?? 0).toLocaleString(),
+                    ((s.price ?? 0) / usdRate).toFixed(2)
+                ];
+            });
+
+            const totalUSD = totalSoM / usdRate;
 
             doc.autoTable({
                 head: [["Vaqti", "Kod", "Nomi", "Miqdor", "Hajm (m³)", "Summa (so‘m)", "Summa ($)"]],
                 body: rows,
-                startY: 20
+                startY: 20,
             });
+
+            const finalY = doc.lastAutoTable.finalY + 10;
+            doc.setFontSize(12);
+            doc.text(`Jami: ${totalQty} dona, ${totalVolume.toFixed(3)} m³, ${totalSoM.toLocaleString()} so‘m, ${totalUSD.toFixed(2)} $`, 14, finalY);
 
             doc.save("sotilganlar.pdf");
         });
+
 
         renderProducts();
         renderSales();
